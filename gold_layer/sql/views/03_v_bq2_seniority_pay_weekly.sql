@@ -15,8 +15,9 @@ SELECT
   CAST(COUNT_IF(is_ai) AS double) / NULLIF(COUNT(*), 0)            AS ai_share,
   COUNT_IF(has_advertised_pay)                                     AS postings_with_pay,
   CAST(COUNT_IF(has_advertised_pay) AS double) / NULLIF(COUNT(*), 0) AS pay_coverage,
-  approx_percentile(CASE WHEN is_ai AND has_advertised_pay THEN pay_yearly_mid END, 0.5)     AS median_pay_ai,
-  approx_percentile(CASE WHEN NOT is_ai AND has_advertised_pay THEN pay_yearly_mid END, 0.5) AS median_pay_non_ai,
+  -- weekly medians use comparable pay only (2026-12-13); the dashboard pay chart uses v_bq2_pay_pooled
+  approx_percentile(CASE WHEN is_ai AND pay_comparable THEN pay_yearly_mid END, 0.5)         AS median_pay_ai,
+  approx_percentile(CASE WHEN NOT is_ai AND pay_comparable THEN pay_yearly_mid END, 0.5)     AS median_pay_non_ai,
   max(pay_currency)                                                AS pay_currency
 FROM p
 GROUP BY 1, 2, 3

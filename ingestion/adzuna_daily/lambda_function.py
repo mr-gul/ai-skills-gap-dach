@@ -112,75 +112,144 @@ class AdzunaClient:
         return None
 
 # ---------------------------------------------------------------------------
-# Lambda Handler
+# Lambda Handler  (PROPOSED FIX - see gold_layer/README.md section 3)
+#  * Saves after EVERY query, so a timeout no longer loses the day's jobs.
+#    Parts go to raw/adzuna_daily_jobs_parts/dt=.../; the same merged
+#    raw/adzuna/daily_jobs/dt=.../jobs.jsonl as before is rewritten after each
+#    query, so silver keeps reading exactly the same file and format.
+#  * A query is marked done only after its jobs are saved.
+#  * Stores Adzuna's total `count` per query, plus two denominator calls per
+#    country (category it-jobs): new in the last day, and all open postings.
+#    -> raw/adzuna_daily_counts/dt=.../counts.jsonl   (+6 API calls per day)
+#  * Stops cleanly when less than 90 s of Lambda time is left; the next
+#    invocation for the same date continues where this one stopped.
 # ---------------------------------------------------------------------------
+JOBS_PARTS_PREFIX = "raw/adzuna_daily_jobs_parts"   # outside raw/adzuna/ so silver never sees it
+SAFETY_MS = 90_000
+
+
+def list_keys(prefix):
+    keys = []
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET_NAME, Prefix=prefix):
+        keys += [o["Key"] for o in page.get("Contents", [])]
+    return keys
+
+
+def rewrite_merged_jobs_file(target_date):
+    """Concatenate all parts of the day into the legacy jobs.jsonl (same format as before)."""
+    body = b""
+    for key in sorted(list_keys(f"{JOBS_PARTS_PREFIX}/dt={target_date}/")):
+        body += s3.get_object(Bucket=BUCKET_NAME, Key=key)["Body"].read()
+    if body:
+        s3.put_object(
+            Bucket=BUCKET_NAME,
+            Key=f"raw/adzuna/daily_jobs/dt={target_date}/jobs.jsonl",
+            Body=body,
+            ContentType="application/jsonlines",
+        )
+
+
 def lambda_handler(event, context):
+    event = event or {}
     dt_today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
     target_date = event.get("target_date", dt_today)
     run_id = f"run_{int(time.time())}"
 
-    # Unique state key per day allows safe reruns if the Lambda times out
-    state_key = f"control/adzuna_daily_raw_state/dt={target_date}.json"
+    state_key = f"control/adzuna_daily_raw_state_v2/dt={target_date}.json"
     state = None if event.get("reset_state") else get_s3_json(state_key)
-    
     if not state:
-        state = {"started_at": utc_now_iso(), "completed_pages": []}
+        state = {"started_at": utc_now_iso(), "completed_queries": [], "counts": []}
 
     client = AdzunaClient(APP_ID, APP_KEY)
-    raw_job_records = []
+    jobs_saved, stopped_early = 0, False
 
-    try:
-        for country in COUNTRIES:
-            for query_key, query_string in SEARCH_QUERIES.items():
-                
-                for page in range(1, MAX_PAGES_PER_QUERY + 1):
-                    state_id = f"{country}:{query_key}:p{page}"
-                    if state_id in state["completed_pages"]:
-                        continue
+    def time_left_ok():
+        return context is None or context.get_remaining_time_in_millis() > SAFETY_MS
 
-                    data = client.get(
-                        f"{country}/search/{page}",
-                        params={
-                            "what": query_string,
-                            "results_per_page": 50,
-                            "max_days_old": 1,     # Only fetch jobs posted in the last 24h
-                            "sort_by": "date"
-                        }
-                    )
+    def save_counts():
+        put_s3_jsonl(f"raw/adzuna_daily_counts/dt={target_date}/counts.jsonl", state["counts"])
 
-                    if data is None:
-                        logger.warning(f"API failed for {state_id}. Stopping execution to preserve state.")
-                        break
+    for country in COUNTRIES:
+        # Denominators: all IT postings (new in the last day, and all open)
+        for count_key, extra in (("all_it_new_1d", {"max_days_old": 1}), ("all_it_open", {})):
+            state_id = f"{country}:{count_key}"
+            if state_id in state["completed_queries"]:
+                continue
+            if not time_left_ok():
+                stopped_early = True
+                break
+            data = client.get(f"{country}/search/1",
+                              params={"category": "it-jobs", "results_per_page": 1, **extra})
+            if data is not None:
+                state["counts"].append({
+                    "_ingestion_date": target_date, "_country_searched": country,
+                    "_query_key": count_key, "_query_string_used": "category=it-jobs",
+                    "_run_id": run_id, "count": data.get("count"),
+                    "mean_salary": data.get("mean"),
+                })
+                state["completed_queries"].append(state_id)
+                save_counts()
+                put_s3_json(state_key, state)
 
-                    results = data.get("results", [])
-                    
-                    for job in results:
-                        raw_job_records.append({
-                            "_ingestion_date": target_date,
-                            "_country_searched": country,
-                            "_query_key": query_key,
-                            "_query_string_used": query_string,
-                            "_run_id": run_id,
-                            "adzuna_raw_job": job  # Complete unadulterated job payload
-                        })
+        for query_key, query_string in SEARCH_QUERIES.items():
+            state_id = f"{country}:{query_key}"
+            if state_id in state["completed_queries"]:
+                continue
+            if not time_left_ok():
+                stopped_early = True
+                break
 
-                    # Mark page as completed
-                    state["completed_pages"].append(state_id)
-                    put_s3_json(state_key, state)
-                    
-                    # If we got fewer than 50 results, there are no more pages for this query
-                    if len(results) < 50:
-                        break
+            records, failed = [], False
+            for page in range(1, MAX_PAGES_PER_QUERY + 1):
+                data = client.get(
+                    f"{country}/search/{page}",
+                    params={"what": query_string, "results_per_page": 50,
+                            "max_days_old": 1, "sort_by": "date"},
+                )
+                if data is None:
+                    failed = True
+                    logger.warning(f"API failed for {state_id} page {page}; will retry next run.")
+                    break
+                if page == 1:
+                    state["counts"].append({
+                        "_ingestion_date": target_date, "_country_searched": country,
+                        "_query_key": query_key, "_query_string_used": query_string,
+                        "_run_id": run_id, "count": data.get("count"),
+                        "mean_salary": data.get("mean"),
+                    })
+                results = data.get("results", [])
+                for job in results:
+                    records.append({
+                        "_ingestion_date": target_date,
+                        "_country_searched": country,
+                        "_query_key": query_key,
+                        "_query_string_used": query_string,
+                        "_run_id": run_id,
+                        "adzuna_raw_job": job,
+                    })
+                if len(results) < 50:
+                    break
 
-    finally:
-        # Save whatever we collected to the Data Lake
-        if raw_job_records:
-            put_s3_jsonl(
-                f"raw/adzuna/daily_jobs/dt={target_date}/jobs.jsonl",
-                raw_job_records
-            )
+            if failed:
+                continue   # not marked done -> retried by the next invocation for this date
 
+            # Save first, then mark done
+            put_s3_jsonl(f"{JOBS_PARTS_PREFIX}/dt={target_date}/part-{country}-{query_key}.jsonl", records)
+            rewrite_merged_jobs_file(target_date)
+            save_counts()
+            jobs_saved += len(records)
+            state["completed_queries"].append(state_id)
+            put_s3_json(state_key, state)
+
+        if stopped_early:
+            break
+
+    state["finished_at"] = utc_now_iso() if not stopped_early else None
+    put_s3_json(state_key, state)
+    total = len(COUNTRIES) * (len(SEARCH_QUERIES) + 2)
     return {
         "statusCode": 200,
-        "body": f"Daily Raw Ingestion complete. Calls: {client.calls_made}. Jobs saved: {len(raw_job_records)}"
+        "body": (f"Calls: {client.calls_made}. Jobs saved this run: {jobs_saved}. "
+                 f"Queries done: {len(state['completed_queries'])}/{total}. "
+                 f"Stopped early: {stopped_early}")
     }

@@ -11,7 +11,7 @@ Lambdas (EventBridge) ─▶ S3 raw/ ─▶ TechTracker-Daily-ELT ─▶ github_
                                                     ▼
                              gold: dims, curated postings, facts, one view per BQ
                                                     ▼
-                                    QuickSight  or  Streamlit (free fallback)
+                                    Amazon QuickSight dashboard
 ```
 
 ## 1. What gets built
@@ -56,23 +56,13 @@ SELECT * FROM gold.v_bq1_growth_8w ORDER BY share_8w DESC;
 SELECT * FROM gold.v_bq3_activity_vs_demand;
 ```
 
-After that, gold refreshes after every successful `TechTracker-Daily-ELT` run. `infra/rollback.sh` removes everything above. To change the technology list, edit `seeds/dim_technology.csv` and run `deploy.sh` again.
+After that, gold refreshes after every successful `TechTracker-Daily-ELT` run. To change the technology list, edit `seeds/dim_technology.csv` and run `deploy.sh` again.
 
-## 3. Known gaps in ingestion (nothing has been changed yet; each change needs your OK)
+## 3. Ingestion fixes made during the gold-layer work
 
-Found by reading the three Lambda functions:
-
-1. **Adzuna daily can lose data.** The Lambda makes up to 240 calls (3 countries × 16 queries × 5 pages, with 2.5 s between calls). It writes `jobs.jsonl` only in `finally`, at the end.
-   - If the Lambda times out, `finally` doesn't run, so the collected jobs are lost. The state file still marks their pages as done, so a rerun skips those pages.
-   - The rerun then overwrites `jobs.jsonl` with only the pages that were left.
-   - This would explain why the newest file has only `de` and 5 of the 16 queries.
-   - **Fix:** write one file per query, for example `dt=.../part-<country>-<query>.jsonl`, right after each query. The gold external table already reads every file in the folder.
-2. **No "all IT postings" denominator and no total counts.** The API response includes `count` (total matches), but it isn't stored. The proposal needs AI postings ÷ all IT postings per country.
-   - **Fix:** per country and day, store `count` for each query plus one call with `category=it-jobs`. That adds 3 calls per day.
-   - Until then, shares in BQ1 to BQ3 are computed over *collected* postings, which over-represent AI. Read them as relative trends.
-3. **Adzuna call quota.** 240 calls a day may exceed the free plan. Adzuna shows each account's limits in the developer dashboard; the [terms of service](https://developer.adzuna.com/docs/terms_of_service) don't publish fixed numbers. Check the dashboard. If needed, drop pages 2 to 5 for broad queries and rely on `count` instead.
-4. **The "history" Lambda returns average salary, not job counts.** The Adzuna `/history` endpoint gives average advertised salary per month. The field is named `adzuna_job_count`, and `raw/adzuna/history/` doesn't exist in S3, so the Lambda has probably never finished. Once fixed, it is useful as pay context for BQ2.
-5. **Search terms.** The Adzuna queries are English only ("Machine Learning", "AI Agents"). The gold classifier matches EN and DE terms on whatever is collected, but German-only postings are rarely collected. Adding a few German queries ("KI", "Künstliche Intelligenz", "Maschinelles Lernen") is recommended.
+- **Adzuna daily lost data.** The Lambda ran twice a day and the second run overwrote `jobs.jsonl`. The deployed version (`ingestion/adzuna_daily/`) writes one part file per search and merges them at the end of each run.
+- **Backfill.** `ingestion/adzuna_30d_backfill/` refetched ads still online from the last 30 days into `raw/adzuna_backfill/`, deployed with `infra/deploy_backfill.sh` on a 3-hour schedule.
+- **Still open:** the Adzuna queries are English only, so German-only postings are rarely collected, and there is no "all IT postings" denominator yet. Shares are computed over collected postings, so read them as relative trends.
 
 ## 4. OECD (BQ4)
 
@@ -90,4 +80,4 @@ Gold then adds `fact_macro_quarter` and `v_bq4_ai_share_vs_macro`, which puts th
 | BQ4: AI share vs economy | AI share per quarter next to OECD indicators, as small multiples per country | after OECD |
 | Data quality | Rows per day per source, duplicates, countries per day, freshness | `v_dq_sources_daily` |
 
-**QuickSight:** $24 per Author per month. Avoid Pro users and Q&A, which add a $250 per month account fee ([pricing](https://aws.amazon.com/quicksuite/quicksight/pricing)). **Streamlit** is the free fallback, `dashboard/streamlit_app.py`; it will be updated to these views.
+**QuickSight:** $24 per Author per month. Avoid Pro users and Q&A, which add a $250 per month account fee ([pricing](https://aws.amazon.com/quicksuite/quicksight/pricing)).

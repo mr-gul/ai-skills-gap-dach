@@ -4,6 +4,10 @@
 --   then the same job re-posted with a new id (hash of title, company, location)
 -- * seniority from title rules (DE + EN); 'not stated' when no rule fires
 -- * pay: only advertised pay (salary_is_predicted = 0), converted to a yearly midpoint
+--   (2026-12-13 fix) midpoint < 200 = hourly x 2080; 200-999 = day rate or placeholder -> no pay;
+--   1,000-9,999 = monthly x 12; >= 10,000 = yearly (so yearly apprentice pay < 20k is no longer x 12).
+--   pay_yearly_mid is NULL outside 20k-250k or when salary_max > 3 x salary_min.
+--   pay_comparable = usable pay AND not intern / Werkstudent / Ausbildung / trainee / Minijob / part-time.
 WITH src AS (
   SELECT
     adzuna_raw_job.id                          AS job_id,
@@ -72,6 +76,32 @@ clean AS (
     (COALESCE(salary_min, 0) + COALESCE(salary_max, salary_min, 0)) / 2.0 AS pay_mid_raw
   FROM by_hash
   WHERE rn_hash = 1
+),
+converted AS (
+  SELECT
+    *,
+    CASE WHEN has_advertised_pay THEN
+      CASE
+        WHEN pay_mid_raw < 200    THEN pay_mid_raw * 2080   -- hourly  -> yearly (40h x 52w)
+        WHEN pay_mid_raw < 1000   THEN NULL                 -- day rate or placeholder: unit unknown
+        WHEN pay_mid_raw < 10000  THEN pay_mid_raw * 12     -- monthly -> yearly
+        ELSE pay_mid_raw                                    -- already yearly
+      END
+    END AS pay_yearly_converted,
+    (  regexp_like(lower(title), 'werkstudent|working student|praktikum|praktikant|ausbildung|azubi|duales studium|dualer student|trainee|minijob|aushilfe|part[- ]time')
+    OR regexp_like(lower(title), '(^|[^a-z])(intern|interns|internship)([^a-z]|$)')
+    OR (regexp_like(lower(title), 'teilzeit') AND NOT regexp_like(lower(title), 'vollzeit'))
+    OR COALESCE(contract_time, '') = 'part_time'
+    ) AS is_trainee_or_parttime
+  FROM clean
+),
+checked AS (
+  SELECT
+    *,
+    CASE WHEN pay_yearly_converted BETWEEN 20000 AND 250000
+          AND (salary_max IS NULL OR salary_max <= 3 * salary_min)
+         THEN pay_yearly_converted END AS pay_yearly_checked
+  FROM converted
 )
 SELECT
   job_id,
@@ -95,13 +125,11 @@ SELECT
     ELSE 'not stated'
   END AS seniority,
   has_advertised_pay,
-  CASE WHEN has_advertised_pay THEN
-    CASE
-      WHEN pay_mid_raw < 200    THEN pay_mid_raw * 2080   -- hourly  -> yearly (40h x 52w)
-      WHEN pay_mid_raw < 20000  THEN pay_mid_raw * 12     -- monthly -> yearly
-      ELSE pay_mid_raw                                    -- already yearly
-    END
-  END AS pay_yearly_mid,
+  salary_min,
+  salary_max,
+  pay_yearly_checked AS pay_yearly_mid,
+  is_trainee_or_parttime,
+  pay_yearly_checked IS NOT NULL AND NOT is_trainee_or_parttime AS pay_comparable,
   CASE WHEN country_code = 'ch' THEN 'CHF' ELSE 'EUR' END AS pay_currency,
   CAST(current_timestamp AS timestamp) AS refreshed_at
-FROM clean
+FROM checked

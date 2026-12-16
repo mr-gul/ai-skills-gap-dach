@@ -1,0 +1,86 @@
+[
+    {
+        "Name": "adzuna_raw_crawler",
+        "Role": "glue-devgpt-etl-role",
+        "DatabaseName": "adzuna_raw",
+        "Targets": {
+            "S3Targets": [
+                {
+                    "Path": "s3://dldw-s3-team-amg/raw/adzuna/daily_jobs/",
+                    "Exclusions": []
+                }
+            ],
+            "JdbcTargets": [],
+            "MongoDBTargets": [],
+            "DynamoDBTargets": [],
+            "CatalogTargets": [],
+            "DeltaTargets": [],
+            "IcebergTargets": [],
+            "HudiTargets": [],
+            "LineageTargets": []
+        },
+        "Schedule": null,
+        "SchemaChangePolicy": {
+            "UpdateBehavior": "UPDATE_IN_DATABASE",
+            "DeleteBehavior": "DEPRECATE_IN_DATABASE"
+        },
+        "TablePrefix": null,
+        "Configuration": "{\"Version\":1.0,\"CrawlerOutput\":{\"Partitions\":{\"AddOrUpdateBehavior\":\"InheritFromTable\"}},\"Grouping\":{\"TableGroupingPolicy\":\"CombineCompatibleSchemas\"},\"CreatePartitionIndex\":true}"
+    },
+    {
+        "Name": "devgpt_silver_crawler",
+        "Role": "glue-devgpt-etl-role",
+        "DatabaseName": "github_silver",
+        "Targets": {
+            "S3Targets": [
+                {
+                    "Path": "s3://dldw-s3-team-amg/silver/devgpt_prompts/",
+                    "Exclusions": []
+                }
+            ],
+            "JdbcTargets": [],
+            "MongoDBTargets": [],
+            "DynamoDBTargets": [],
+            "CatalogTargets": [],
+            "DeltaTargets": [],
+            "IcebergTargets": [],
+            "HudiTargets": [],
+            "LineageTargets": []
+        },
+        "Schedule": null,
+        "SchemaChangePolicy": {
+            "UpdateBehavior": "UPDATE_IN_DATABASE",
+            "DeleteBehavior": "DEPRECATE_IN_DATABASE"
+        },
+        "TablePrefix": null,
+        "Configuration": "{\"Version\":1.0,\"CreatePartitionIndex\":true}"
+    },
+    {
+        "Name": "github_raw_crawler",
+        "Role": "github-glue-crawler-role",
+        "DatabaseName": "github_raw",
+        "Targets": {
+            "S3Targets": [
+                {
+                    "Path": "s3://dldw-s3-team-amg/raw/",
+                    "Exclusions": []
+                }
+            ],
+            "JdbcTargets": [],
+            "MongoDBTargets": [],
+            "DynamoDBTargets": [],
+            "CatalogTargets": [],
+            "DeltaTargets": [],
+            "IcebergTargets": [],
+            "HudiTargets": [],
+            "LineageTargets": []
+        },
+        "Schedule": null,
+        "SchemaChangePolicy": {
+            "UpdateBehavior": "UPDATE_IN_DATABASE",
+            "DeleteBehavior": "DEPRECATE_IN_DATABASE"
+        },
+        "TablePrefix": null,
+        "Configuration": "{\"Version\":1.0,\"CreatePartitionIndex\":true}"
+    }
+]

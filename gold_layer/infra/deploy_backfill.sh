@@ -12,7 +12,7 @@ KEYS=$(aws lambda get-function-configuration --function-name adzuna-daily-ingest
   --query 'Environment.Variables.{ADZUNA_APP_ID:ADZUNA_APP_ID,ADZUNA_APP_KEY:ADZUNA_APP_KEY}' --output json)
 
 BUILD=$(mktemp -d)
-cp ingestion_fixes/adzuna_30d_backfill.py "$BUILD/"
+cp ../ingestion/adzuna_30d_backfill/adzuna_30d_backfill.py "$BUILD/"
 (cd "$BUILD" && zip -q fn.zip adzuna_30d_backfill.py)
 
 aws lambda create-function --function-name "$FN" --runtime python3.12 \

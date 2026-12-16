@@ -1,0 +1,50 @@
+{
+  "eventbridge_scheduler": [
+    {
+      "Name": "adzuna-30d-backfill-every-3h",
+      "State": "ENABLED",
+      "Target": "arn:aws:lambda:us-east-1:<acct>:function:adzuna-30d-backfill"
+    },
+    {
+      "Name": "adzuna-daily-ingestion-schedule",
+      "State": "ENABLED",
+      "Target": "arn:aws:lambda:us-east-1:<acct>:function:adzuna-daily-ingestion"
+    },
+    {
+      "Name": "Trigger-TechTracker-ELT",
+      "State": "ENABLED",
+      "Target": "arn:aws:states:us-east-1:<acct>:stateMachine:TechTracker-Daily-ELT"
+    },
+    {
+      "Name": "github-daily-1am-utc",
+      "State": "ENABLED",
+      "Target": "arn:aws:lambda:us-east-1:<acct>:function:github-daily-ingestion"
+    }
+  ],
+  "eventbridge_rules": [
+    {
+      "Name": "gold-refresh-after-silver",
+      "State": "ENABLED",
+      "Description": "Refresh gold layer after TechTracker-Daily-ELT succeeds",
+      "EventPattern": {
+        "source": [
+          "aws.states"
+        ],
+        "detail-type": [
+          "Step Functions Execution Status Change"
+        ],
+        "detail": {
+          "status": [
+            "SUCCEEDED"
+          ],
+          "stateMachineArn": [
+            "arn:aws:states:us-east-1:<acct>:stateMachine:TechTracker-Daily-ELT"
+          ]
+        }
+      },
+      "Targets": [
+        "arn:aws:lambda:us-east-1:<acct>:function:gold-refresh"
+      ]
+    }
+  ]
+}
