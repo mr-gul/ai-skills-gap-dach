@@ -4,22 +4,77 @@ An automated AWS data pipeline that compares the technology skills developers ar
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    subgraph SRC["🌐 Sources"]
+        GH["GitHub API<br/>top repos per AI topic"]
+        AZ["Adzuna API<br/>job ads DE · AT · CH"]
+        SO["Stack Overflow<br/>Developer Survey 2022–2025"]
+    end
+
+    subgraph ING["⏰ Ingestion · EventBridge + Lambda"]
+        L1["github-daily-ingestion<br/><i>daily 01:00 UTC</i>"]
+        L2["adzuna-daily-ingestion<br/><i>daily 05:00 UTC</i>"]
+        L3["adzuna-30d-backfill<br/><i>every 3 h, one-off</i>"]
+        L4["load_survey.sh<br/><i>one-off</i>"]
+    end
+
+    subgraph BRONZE["🥉 Bronze · S3 raw/"]
+        R1[("raw/repositories<br/>raw/commits<br/>raw/daily_repo_activity")]
+        R2[("raw/adzuna/daily_jobs<br/>raw/adzuna_backfill")]
+        R3[("curated/stackoverflow_survey")]
+    end
+
+    subgraph SILVER["🥈 Silver · Glue + Athena"]
+        SF{{"Step Functions<br/>TechTracker-Daily-ELT<br/><i>daily 12:00 UTC</i>"}}
+        S1[("github_silver<br/>repositories · commits<br/>daily_repo_activity · silver_adzuna_jobs")]
+    end
+
+    subgraph GOLD["🥇 Gold · Athena CTAS"]
+        GR["gold-refresh Lambda<br/><i>after each successful ELT run</i>"]
+        G1[("gold<br/>dims · stg_adzuna_postings<br/>facts · one view per question")]
+    end
+
+    DASH["📊 Amazon QuickSight<br/>AI Technologies & Job Demand DACH"]
+
+    GH --> L1 --> R1
+    AZ --> L2 & L3
+    L2 & L3 --> R2
+    SO --> L4 --> R3
+
+    R1 -- "crawler + INSERT" --> SF
+    R2 -- "crawler + INSERT" --> SF
+    SF --> S1
+    SF -. "SUCCEEDED event" .-> GR
+
+    S1 -- "GitHub activity" --> GR
+    R2 -- "postings: country, pay, seniority" --> GR
+    GR --> G1
+    R3 -- "survey tables (BQ5)" --> G1
+    G1 --> DASH
+
+    classDef src fill:#eef2ff,stroke:#6366f1,color:#1e1b4b
+    classDef ing fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    classDef bronze fill:#fbe7d3,stroke:#b45309,color:#451a03
+    classDef silver fill:#e5e7eb,stroke:#6b7280,color:#111827
+    classDef gold fill:#fef3c7,stroke:#d97706,color:#451a03
+    classDef dash fill:#dcfce7,stroke:#16a34a,color:#052e16
+    class GH,AZ,SO src
+    class L1,L2,L3,L4 ing
+    class R1,R2,R3 bronze
+    class SF,S1 silver
+    class GR,G1 gold
+    class DASH dash
 ```
-EventBridge (daily) ─▶ Lambdas ─▶ S3 raw/                (bronze)
-   github_daily · adzuna_daily · adzuna_historical · adzuna_30d_backfill
-   + Stack Overflow survey (one-off)
-                            │
-                            ▼
-      Step Functions "TechTracker-Daily-ELT"
-      Glue crawlers + Athena INSERTs ─▶ github_silver     (silver)
-                            │  SUCCEEDED event
-                            ▼
-      Lambda gold-refresh (Athena CTAS) ─▶ gold            (gold)
-      dims · curated postings · facts · one view per business question
-                            │
-                            ▼
-              Amazon QuickSight dashboard
-```
+
+| Layer | Where | Built by | Refresh |
+|---|---|---|---|
+| 🥉 Bronze | `s3://<bucket>/raw/` | Ingestion Lambdas (JSONL as the APIs return it) | Daily |
+| 🥈 Silver | Glue database `github_silver` (Parquet) | Step Function: Glue crawlers, then Athena `INSERT` | Daily, 12:00 UTC |
+| 🥇 Gold | Glue database `gold` (Parquet) | `gold-refresh` Lambda: Athena `CREATE TABLE AS` and views | After every successful ELT run |
+| 📊 Dashboard | Amazon QuickSight | Reads the `gold` views through Athena | On open |
+
+Gold reads the raw Adzuna files directly, because silver drops country, salary and description, which the business questions need.
 
 Redshift is blocked in the course account, so Glue Data Catalog + Athena act as the warehouse. The Glue database is called `github_silver` for historical reasons, but it holds the silver tables of both sources (GitHub and Adzuna).
 
