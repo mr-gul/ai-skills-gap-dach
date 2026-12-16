@@ -13,10 +13,10 @@ flowchart LR
     end
 
     subgraph ING["⏰ Ingestion · EventBridge + Lambda"]
-        L1["github-daily-ingestion<br/><i>daily 01:00 UTC</i>"]
-        L2["adzuna-daily-ingestion<br/><i>daily 05:00 UTC</i>"]
-        L3["adzuna-30d-backfill<br/><i>every 3 h, one-off</i>"]
-        L4["load_survey.sh<br/><i>one-off</i>"]
+        L1["github-daily-ingestion<br/>daily 01:00 UTC"]
+        L2["adzuna-daily-ingestion<br/>daily 05:00 UTC"]
+        L3["adzuna-30d-backfill<br/>every 3 h, one-off"]
+        L4["load_survey.sh<br/>one-off"]
     end
 
     subgraph BRONZE["🥉 Bronze · S3 raw/"]
@@ -26,12 +26,12 @@ flowchart LR
     end
 
     subgraph SILVER["🥈 Silver · Glue + Athena"]
-        SF{{"Step Functions<br/>TechTracker-Daily-ELT<br/><i>daily 12:00 UTC</i>"}}
+        SF{{"Step Functions<br/>TechTracker-Daily-ELT<br/>daily 12:00 UTC"}}
         S1[("github_silver<br/>repositories · commits<br/>daily_repo_activity · silver_adzuna_jobs")]
     end
 
     subgraph GOLD["🥇 Gold · Athena CTAS"]
-        GR["gold-refresh Lambda<br/><i>after each successful ELT run</i>"]
+        GR["gold-refresh Lambda<br/>after each successful ELT run"]
         G1[("gold<br/>dims · stg_adzuna_postings<br/>facts · one view per question")]
     end
 
