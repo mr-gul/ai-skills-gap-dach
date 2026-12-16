@@ -34,6 +34,7 @@ Redshift is blocked in the course account, so Glue Data Catalog + Athena act as 
 | `gold_layer/` | Gold layer: Athena SQL (dims, facts, BQ views), `gold-refresh` Lambda, deploy/rollback scripts, seeds, dashboard. See [`gold_layer/README.md`](gold_layer/README.md) |
 | `gold_layer/ingestion_fixes/` | Proposed Adzuna ingestion improvements and a 30-day backfill Lambda |
 | `stackoverflow_survey/` | One-off load of the Stack Overflow Developer Survey 2022 to 2025 (DACH respondents) into `gold`. See [`stackoverflow_survey/README.md`](stackoverflow_survey/README.md) |
+| `scripts/export_aws_code.sh` | Exports Lambda code, Glue jobs and crawlers, Athena DDL, Step Functions and schedules from AWS (run in CloudShell) |
 | `docs/` | Project proposal |
 
 ## Business questions
