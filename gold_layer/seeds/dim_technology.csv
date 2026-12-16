@@ -1,0 +1,63 @@
+technology_id,technology,tech_group,terms_en,terms_de,github_area
+1,GPT / OpenAI models,models,gpt-4|gpt-4o|gpt-5|chatgpt|openai,chatgpt|openai,llm
+2,Claude / Anthropic,models,claude|anthropic,claude|anthropic,llm
+3,Gemini,models,gemini,gemini,llm
+4,Llama,models,llama|llama 3,llama,llm
+5,Mistral,models,mistral|mixtral,mistral,llm
+6,BERT / Transformers (models),models,bert|transformer models,bert,nlp
+7,Stable Diffusion,models,stable diffusion|diffusion models,stable diffusion,diffusion-models
+8,DeepSeek / Qwen (open-weight LLMs),models,deepseek|qwen,deepseek|qwen,llm
+9,Large language models (general),models,large language model|large language models|llm|llms,großes sprachmodell|sprachmodelle|llm,llm
+10,Computer vision models (YOLO etc.),models,yolo|computer vision,bildverarbeitung|computer vision,computer-vision
+11,PyTorch,frameworks,pytorch,pytorch,machine-learning
+12,TensorFlow / Keras,frameworks,tensorflow|keras,tensorflow|keras,machine-learning
+13,JAX,frameworks,jax,jax,machine-learning
+14,scikit-learn,frameworks,scikit-learn|sklearn,scikit-learn,machine-learning
+15,Hugging Face Transformers,frameworks,hugging face|huggingface,hugging face|huggingface,nlp
+16,LangChain,frameworks,langchain,langchain,agent-orchestration
+17,LlamaIndex,frameworks,llamaindex|llama index,llamaindex,rag
+18,LangGraph,frameworks,langgraph,langgraph,agent-orchestration
+19,AutoGen / CrewAI (agent frameworks),frameworks,autogen|crewai|semantic kernel,autogen|crewai|semantic kernel,agent-orchestration
+20,XGBoost / LightGBM,frameworks,xgboost|lightgbm|catboost,xgboost|lightgbm|catboost,machine-learning
+21,spaCy / NLTK,frameworks,spacy|nltk,spacy|nltk,nlp
+22,OpenCV,frameworks,opencv,opencv,computer-vision
+23,Apache Spark MLlib,frameworks,spark mllib|pyspark,pyspark,machine-learning
+24,ONNX / TensorRT,frameworks,onnx|tensorrt,onnx|tensorrt,machine-learning
+25,vLLM / inference servers,frameworks,vllm|triton inference|tgi,vllm,llm
+26,DSPy,frameworks,dspy,dspy,context-engineering
+27,Ollama / local LLMs,tools,ollama|llama.cpp,ollama,llm
+28,Vector databases,tools,vector database|vector db|pinecone|weaviate|qdrant|milvus|chroma|pgvector,vektordatenbank|pinecone|weaviate|qdrant|milvus|pgvector,rag
+29,Elasticsearch / OpenSearch (semantic search),tools,elasticsearch|opensearch|semantic search,elasticsearch|opensearch|semantische suche,
+30,GitHub Copilot / coding assistants,tools,github copilot|copilot|cursor|coding assistant|code assistant,copilot|ki-assistent|coding assistant,ai-agents
+31,Amazon SageMaker,tools,sagemaker,sagemaker,
+32,Amazon Bedrock,tools,bedrock,bedrock,
+33,Azure OpenAI / Azure ML,tools,azure openai|azure machine learning|azure ml|azure ai,azure openai|azure ml|azure ai,
+34,Google Vertex AI,tools,vertex ai,vertex ai,
+35,Databricks,tools,databricks,databricks,
+36,MLflow,tools,mlflow,mlflow,
+37,Kubeflow,tools,kubeflow,kubeflow,
+38,Weights & Biases,tools,weights & biases|wandb,wandb,
+39,Airflow (ML pipelines),tools,airflow,airflow,
+40,Jupyter,tools,jupyter,jupyter,
+41,Ray,tools,ray|anyscale,ray,
+42,Gradio / Streamlit,tools,gradio|streamlit,gradio|streamlit,
+43,Model Context Protocol (MCP),tools,model context protocol|mcp server,model context protocol|mcp,mcp
+44,n8n / AI workflow automation,tools,n8n|zapier ai|power automate ai,n8n,agent-orchestration
+45,Microsoft Copilot (M365),tools,microsoft copilot|m365 copilot,microsoft copilot|m365 copilot,
+46,Retrieval-augmented generation (RAG),practices,rag|retrieval augmented|retrieval-augmented,rag|retrieval augmented,rag
+47,Fine-tuning / LoRA,practices,fine-tuning|fine tuning|lora|peft,feinabstimmung|fine-tuning|lora,llm
+48,Prompt engineering,practices,prompt engineering|prompt engineer,prompt engineering|prompt-engineering,context-engineering
+49,AI agents / agentic AI,practices,ai agent|ai agents|agentic|multi-agent,ki-agent|ki-agenten|agentic|agentenbasiert,ai-agents
+50,MLOps,practices,mlops|ml ops,mlops,
+51,LLMOps / LLM evaluation,practices,llmops|llm evaluation|evals|guardrails,llmops|llm-evaluierung,harness
+52,Machine learning (general),practices,machine learning|ml engineer,maschinelles lernen|machine learning,machine-learning
+53,Deep learning,practices,deep learning|neural network,deep learning|neuronale netze,machine-learning
+54,Natural language processing,practices,nlp|natural language processing,nlp|sprachverarbeitung|natural language processing,nlp
+55,Reinforcement learning,practices,reinforcement learning,bestärkendes lernen|reinforcement learning,reinforcement-learning
+56,Speech / ASR (Whisper),practices,speech recognition|whisper|text-to-speech,spracherkennung|whisper,nlp
+57,Data science,practices,data science|data scientist,data science|datenwissenschaft,
+58,Responsible AI / EU AI Act,practices,responsible ai|ai act|ai governance|explainable ai|xai,eu ai act|ki-verordnung|ki-governance|erklärbare ki,ai-safety
+59,Artificial intelligence (general),practices,artificial intelligence|ai engineer|ai developer,künstliche intelligenz|ki-entwickler|ki-ingenieur|ki,
+60,Recommender systems,practices,recommender system|recommendation engine,empfehlungssystem,machine-learning
+61,Generative AI (general),practices,generative ai|genai|gen ai,generative ki|genai,generative-ai
+62,Tool / function calling,practices,function calling|tool calling|tool use,function calling|tool calling,agent-skills

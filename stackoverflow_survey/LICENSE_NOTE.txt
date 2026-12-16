@@ -1,0 +1,5 @@
+Stack Overflow Developer Survey, Stack Exchange Inc.
+Data licensed under the Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+Source: https://survey.stackoverflow.co (Data (CSV) links, years 2022-2025)
+Downloaded once for the DACH AI skills-gap university project.

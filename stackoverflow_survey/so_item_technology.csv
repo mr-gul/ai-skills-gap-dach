@@ -1,0 +1,92 @@
+item,technology_id,note
+ChatGPT,1,2023 AISearch / 2024 AISearchDev / 2025 AIAgentExternal
+OpenAI GPT,1,2025 AIModels
+OpenAI Reasoning,1,2025 AIModels
+OpenAI Image,1,2025 AIModels
+openAI GPT (chatbot models),1,2025 AIModels (exact 2025 label)
+openAI Reasoning models,1,2025 AIModels (exact 2025 label)
+openAI Image generating models,1,2025 AIModels (exact 2025 label)
+OpenAI Codex,1,2024 AISearchDev
+Claude,2,2024 AISearchDev
+Claude Sonnet,2,2025 AIModels
+Anthropic: Claude Sonnet,2,2025 AIModels (exact 2025 label)
+Google Bard AI,3,2023 AISearch (Bard was renamed Gemini)
+Google Gemini,3,2024 AISearchDev / 2025 AIAgentExternal
+Gemini Flash,3,2025 AIModels
+Gemini Reasoning,3,2025 AIModels
+Gemini (Flash general purpose models),3,2025 AIModels (exact 2025 label)
+Gemini (Pro Reasoning models),3,2025 AIModels (exact 2025 label)
+Meta Llama,4,2025 AIModels
+Meta AI,4,2024 AISearchDev (assistant built on Llama)
+Meta Llama (all models),4,2025 AIModels (exact 2025 label)
+Mistral,5,2025 AIModels
+Mistral AI models,5,2025 AIModels (exact 2025 label)
+DeepSeek Reasoning,8,2025 AIModels
+DeepSeek General,8,2025 AIModels
+Alibaba Qwen,8,2025 AIModels
+DeepSeek (R- Reasoning models),8,2025 AIModels (exact 2025 label)
+DeepSeek (V- General purpose models),8,2025 AIModels (exact 2025 label)
+Alibaba Cloud Qwen models,8,2025 AIModels (exact 2025 label)
+Torch/PyTorch,11,2022-2024 MiscTech
+TensorFlow,12,2022-2024 MiscTech
+Keras,12,2022-2024 MiscTech
+JAX,13,2023-2024 MiscTech
+Scikit-learn,14,2022-2024 MiscTech (matching ignores upper/lower case)
+Hugging Face Transformers,15,2022-2024 MiscTech
+LangChain,16,2025 AIAgentOrchestration
+Llama Index,17,2025 AIAgentOrchestration
+LangGraph,18,2025 AIAgentOrchestration
+AutoGen (Microsoft),19,2025 AIAgentOrchestration
+CrewAI,19,2025 AIAgentOrchestration
+Semantic Kernel,19,2025 AIAgentOrchestration
+Opencv,22,2023-2024 MiscTech
+Ollama,27,2025 AIAgentOrchestration
+ChromaDB,28,2025 AIAgentKnowledge
+pgvector,28,2025 AIAgentKnowledge
+Pinecone,28,2025 AIAgentKnowledge
+Qdrant,28,2025 AIAgentKnowledge
+Milvus,28,2025 AIAgentKnowledge
+Weaviate,28,2025 AIAgentKnowledge
+LanceDB,28,2025 AIAgentKnowledge
+Vector databases for AI applications,28,2025 AgentUsesGeneral
+GitHub Copilot,30,2023 AIDev / 2024 AISearchDev / 2025 AIAgentExternal
+Tabnine,30,coding assistant
+AWS CodeWhisperer,30,2023 AIDev
+Amazon Codewhisperer,30,2025 AIAgentExternal
+Amazon Q,30,2024 AISearchDev
+Codeium,30,coding assistant
+Replit Ghostwriter,30,coding assistant
+Replit,30,2025 AIAgentExternal
+Visual Studio Intellicode,30,2024 AISearchDev
+Cody,30,coding assistant
+Cursor,30,2025 DevEnvs
+Claude Code,30,2025 DevEnvs / AIAgentExternal
+Windsurf,30,2025 DevEnvs
+Cline and/or Roo,30,2025 DevEnvs
+Roo code (Roo-Cline),30,2025 AIAgentExternal
+Aider,30,2025 DevEnvs
+Trae,30,2025 DevEnvs
+Devin AI,30,2025 AIAgentExternal
+OpenHands (formerly OpenDevin),30,2025 AIAgentExternal
+Blackbox AI,30,2025 AIAgentExternal
+Amazon Bedrock Agents,32,2025 AIAgentOrchestration
+Vertex AI,34,2025 AIAgentOrchestration
+Databricks,35,2024 Platform
+mlflow,36,2024 MiscTech
+IPython/Jupyter,40,2022 NEWCollabTools
+Jupyter Notebook/JupyterLab,40,2023-2024 NEWCollabTools
+Jupyter Nb/JupyterLab,40,2025 DevEnvs (label may be either form)
+Zapier,44,2025 AIAgentOrchestration
+Bing AI,45,2023-2024 (Bing Chat was renamed Microsoft Copilot)
+Microsoft Copilot,45,2025 AIAgentExternal
+MCP servers,43,2025 AgentUsesGeneral
+GitHub MCP Server,43,2025 AIAgentKnowledge
+LangSmith,51,2025 AIAgentObserveSecure
+Langfuse,51,2025 AIAgentObserveSecure
+arize,51,2025 AIAgentObserveSecure
+helicone,51,2025 AIAgentObserveSecure
+opik,51,2025 AIAgentObserveSecure
+Galileo,51,2025 AIAgentObserveSecure
+Agent/multi-agent orchestration,49,2025 AgentUsesGeneral
+AgentGPT,49,2025 AIAgentExternal
+Auto-GPT,49,2025 AIAgentExternal

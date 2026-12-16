@@ -1,0 +1,775 @@
+{
+ "StartAt": "ParallelELTPipeline",
+ "States": {
+  "ParallelELTPipeline": {
+   "Type": "Parallel",
+   "Branches": [
+    {
+     "StartAt": "RunAdzunaIngestion",
+     "States": {
+      "RunAdzunaIngestion": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::lambda:invoke",
+       "Parameters": {
+        "FunctionName": "adzuna-daily-ingestion"
+       },
+       "Next": "StartAdzunaCrawler"
+      },
+      "StartAdzunaCrawler": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::aws-sdk:glue:startCrawler",
+       "Parameters": {
+        "Name": "adzuna_raw_crawler"
+       },
+       "Next": "WaitForAdzunaCrawler"
+      },
+      "WaitForAdzunaCrawler": {
+       "Type": "Wait",
+       "Seconds": 60,
+       "Next": "CheckAdzunaCrawlerStatus"
+      },
+      "CheckAdzunaCrawlerStatus": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::aws-sdk:glue:getCrawler",
+       "Parameters": {
+        "Name": "adzuna_raw_crawler"
+       },
+       "Next": "IsAdzunaCrawlerFinished"
+      },
+      "IsAdzunaCrawlerFinished": {
+       "Type": "Choice",
+       "Choices": [
+        {
+         "Variable": "$.Crawler.State",
+         "StringEquals": "READY",
+         "Next": "UpdateAdzunaSilverLayer"
+        }
+       ],
+       "Default": "WaitForAdzunaCrawler"
+      },
+      "UpdateAdzunaSilverLayer": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "INSERT INTO github_silver.silver_adzuna_jobs SELECT CAST(date_trunc('week', date_parse(substr(adzuna_raw_job.created, 1, 10), '%Y-%m-%d')) AS DATE) AS year_week, CASE WHEN regexp_like(lower(adzuna_raw_job.description), 'react|next\\.js') THEN 'React/NextJS' WHEN regexp_like(lower(adzuna_raw_job.description), 'llm|rag|langchain|openai') THEN 'LLM/GenAI' WHEN regexp_like(lower(adzuna_raw_job.description), 'kubernetes|docker|terraform|aws') THEN 'DevOps' ELSE 'Other' END AS topic, adzuna_raw_job.id AS job_id, adzuna_raw_job.title AS job_title FROM \"adzuna_raw\".\"daily_jobs\" WHERE dt = cast(current_date as varchar) AND adzuna_raw_job.description IS NOT NULL AND adzuna_raw_job.created IS NOT NULL;",
+        "QueryExecutionContext": {
+         "Database": "github_silver"
+        },
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/"
+        }
+       },
+       "End": true
+      }
+     }
+    },
+    {
+     "StartAt": "RunGitHubIngestion",
+     "States": {
+      "RunGitHubIngestion": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::lambda:invoke",
+       "Parameters": {
+        "FunctionName": "github-daily-ingestion"
+       },
+       "Next": "StartGitHubCrawler"
+      },
+      "StartGitHubCrawler": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::aws-sdk:glue:startCrawler",
+       "Parameters": {
+        "Name": "github_raw_crawler"
+       },
+       "Next": "WaitForGitHubCrawler"
+      },
+      "WaitForGitHubCrawler": {
+       "Type": "Wait",
+       "Seconds": 60,
+       "Next": "CheckGitHubCrawlerStatus"
+      },
+      "CheckGitHubCrawlerStatus": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::aws-sdk:glue:getCrawler",
+       "Parameters": {
+        "Name": "github_raw_crawler"
+       },
+       "Next": "IsGitHubCrawlerFinished"
+      },
+      "IsGitHubCrawlerFinished": {
+       "Type": "Choice",
+       "Choices": [
+        {
+         "Variable": "$.Crawler.State",
+         "StringEquals": "READY",
+         "Next": "UpdateGitHubRepositories"
+        }
+       ],
+       "Default": "WaitForGitHubCrawler"
+      },
+      "UpdateGitHubRepositories": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "INSERT INTO github_silver.repositories SELECT CAST(repository_id AS BIGINT) AS repository_id, CAST(full_name AS VARCHAR) AS full_name, CAST(html_url AS VARCHAR) AS html_url, CAST(description AS VARCHAR) AS description, CAST(language AS VARCHAR) AS language, CAST(from_iso8601_timestamp(created_at) AS TIMESTAMP) AS created_at, CAST(stargazers_count AS INTEGER) AS stargazers_count, CAST(forks_count AS INTEGER) AS forks_count, CAST(open_issues_count AS INTEGER) AS open_issues_count, discovered_topics, CAST(from_iso8601_timestamp(first_discovered_at) AS TIMESTAMP) AS first_discovered_at, CAST(from_iso8601_timestamp(last_discovered_at) AS TIMESTAMP) AS last_discovered_at, CAST(run_id AS VARCHAR) AS run_id, CAST(dt AS VARCHAR) AS dt FROM github_raw.repositories WHERE dt = cast(current_date - interval '1' day as varchar);",
+        "QueryExecutionContext": {
+         "Database": "github_silver"
+        },
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/"
+        }
+       },
+       "Next": "UpdateGitHubCommits"
+      },
+      "UpdateGitHubCommits": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "INSERT INTO github_silver.commits SELECT CAST(repository_id AS BIGINT) AS repository_id, CAST(sha AS VARCHAR) AS sha, CAST(author_name AS VARCHAR) AS author_name, CAST(author_login AS VARCHAR) AS author_login, CAST(from_iso8601_timestamp(author_date) AS TIMESTAMP) AS author_date, CAST(committer_name AS VARCHAR) AS committer_name, CAST(committer_login AS VARCHAR) AS committer_login, CAST(from_iso8601_timestamp(committer_date) AS TIMESTAMP) AS committer_date, CAST(message AS VARCHAR) AS message, CAST(comment_count AS INTEGER) AS comment_count, CAST(run_id AS VARCHAR) AS run_id, CAST(dt AS VARCHAR) AS dt FROM github_raw.commits WHERE dt = cast(current_date - interval '1' day as varchar);",
+        "QueryExecutionContext": {
+         "Database": "github_silver"
+        },
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/"
+        }
+       },
+       "Next": "UpdateGitHubRepoActivity"
+      },
+      "UpdateGitHubRepoActivity": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "INSERT INTO github_silver.daily_repo_activity SELECT CAST(date_parse(dt, '%Y-%m-%d') AS DATE) AS activity_date, CAST(repository_id AS BIGINT) AS repository_id, CAST(full_name AS VARCHAR) AS full_name, CAST(t.topic AS VARCHAR) AS topic, CAST(stargazers_count AS INTEGER) AS stargazers_count, CAST(commit_count AS INTEGER) AS commit_count, CAST(run_id AS VARCHAR) AS run_id, CAST(dt AS VARCHAR) AS dt, CAST(substr(dt, 1, 4) AS INTEGER) AS activity_year FROM github_raw.daily_repo_activity CROSS JOIN UNNEST(discovered_topics) AS t(topic) WHERE dt = cast(current_date - interval '1' day as varchar);",
+        "QueryExecutionContext": {
+         "Database": "github_silver"
+        },
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/"
+        }
+       },
+       "End": true
+      }
+     }
+    }
+   ],
+   "Next": "RefreshGold"
+  },
+  "RefreshGold": {
+   "Type": "Parallel",
+   "Branches": [
+    {
+     "StartAt": "CreateGoldDb",
+     "States": {
+      "CreateGoldDb": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE DATABASE IF NOT EXISTS gold LOCATION 's3://dldw-s3-team-amg/gold/'",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Setup_01_raw_adzuna_jobs"
+      },
+      "Setup_01_raw_adzuna_jobs": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- Read-only Athena view of the raw Adzuna JSONL files that ingestion already writes.\n-- Ingestion is not touched; partitions are found by projection (no crawler needed).\nCREATE EXTERNAL TABLE IF NOT EXISTS gold.raw_adzuna_jobs (\n  ingestion_date    string,\n  country_searched  string,\n  query_key         string,\n  query_string_used string,\n  run_id            string,\n  adzuna_raw_job struct<\n    id:string, title:string, description:string, created:string,\n    salary_min:double, salary_max:double, salary_is_predicted:string,\n    contract_time:string, contract_type:string,\n    location:struct<display_name:string, area:array<string>>,\n    company:struct<display_name:string>,\n    category:struct<tag:string, label:string>\n  >\n)\nPARTITIONED BY (dt string)\nROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'\nWITH SERDEPROPERTIES (\n  'ignore.malformed.json'     = 'true',\n  'case.insensitive'          = 'true',\n  'mapping.ingestion_date'    = '_ingestion_date',\n  'mapping.country_searched'  = '_country_searched',\n  'mapping.query_key'         = '_query_key',\n  'mapping.query_string_used' = '_query_string_used',\n  'mapping.run_id'            = '_run_id'\n)\nLOCATION 's3://dldw-s3-team-amg/raw/adzuna/daily_jobs/'\nTBLPROPERTIES (\n  'projection.enabled'        = 'true',\n  'projection.dt.type'        = 'date',\n  'projection.dt.format'      = 'yyyy-MM-dd',\n  'projection.dt.range'       = '2025-01-01,NOW',\n  'projection.dt.interval'    = '1',\n  'projection.dt.interval.unit' = 'DAYS',\n  'storage.location.template' = 's3://dldw-s3-team-amg/raw/adzuna/daily_jobs/dt=${dt}/'\n)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Setup_02_seed_technology"
+      },
+      "Setup_02_seed_technology": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- The curated technology list (seeds/dim_technology.csv), uploaded by deploy.sh\n-- to s3://dldw-s3-team-amg/gold_seeds/dim_technology/. Edit the CSV and re-upload to change it.\nCREATE EXTERNAL TABLE IF NOT EXISTS gold.seed_technology (\n  technology_id string,\n  technology    string,\n  tech_group    string,\n  terms_en      string,\n  terms_de      string,\n  github_area   string\n)\nROW FORMAT SERDE 'org.apache.hadoop.hive.serde2.OpenCSVSerde'\nWITH SERDEPROPERTIES ('separatorChar' = ',', 'quoteChar' = '\"')\nLOCATION 's3://dldw-s3-team-amg/gold_seeds/dim_technology/'\nTBLPROPERTIES ('skip.header.line.count' = '1')",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Setup_03_raw_adzuna_backfill"
+      },
+      "Setup_03_raw_adzuna_backfill": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- Read-only table over the one-off 30-day backfill (adzuna-30d-backfill Lambda).\n-- Same row format as daily jobs, partitioned by the posting's created date.\nCREATE EXTERNAL TABLE IF NOT EXISTS gold.raw_adzuna_backfill (\n  ingestion_date    string,\n  country_searched  string,\n  query_key         string,\n  query_string_used string,\n  run_id            string,\n  adzuna_raw_job struct<\n    id:string, title:string, description:string, created:string,\n    salary_min:double, salary_max:double, salary_is_predicted:string,\n    contract_time:string, contract_type:string,\n    location:struct<display_name:string, area:array<string>>,\n    company:struct<display_name:string>,\n    category:struct<tag:string, label:string>\n  >\n)\nPARTITIONED BY (created_dt string)\nROW FORMAT SERDE 'org.openx.data.jsonserde.JsonSerDe'\nWITH SERDEPROPERTIES (\n  'ignore.malformed.json'     = 'true',\n  'case.insensitive'          = 'true',\n  'mapping.ingestion_date'    = '_ingestion_date',\n  'mapping.country_searched'  = '_country_searched',\n  'mapping.query_key'         = '_query_key',\n  'mapping.query_string_used' = '_query_string_used',\n  'mapping.run_id'            = '_run_id'\n)\nLOCATION 's3://dldw-s3-team-amg/raw/adzuna_backfill/'\nTBLPROPERTIES (\n  'projection.enabled'             = 'true',\n  'projection.created_dt.type'     = 'date',\n  'projection.created_dt.format'   = 'yyyy-MM-dd',\n  'projection.created_dt.range'    = '2025-01-01,NOW',\n  'projection.created_dt.interval' = '1',\n  'projection.created_dt.interval.unit' = 'DAYS',\n  'storage.location.template'      = 's3://dldw-s3-team-amg/raw/adzuna_backfill/created_dt=${created_dt}/'\n)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_dim_technology"
+      },
+      "Drop_dim_technology": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.dim_technology",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_dim_technology"
+      },
+      "Build_dim_technology": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.dim_technology WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/dim_technology/', format = 'PARQUET')\nAS\n-- gold.dim_technology : one row per AI technology (about 60), in 4 groups.\nSELECT\n  CAST(technology_id AS integer) AS technology_id,\n  trim(technology)               AS technology,\n  trim(tech_group)               AS tech_group,\n  NULLIF(trim(github_area), '')  AS github_area   -- canonical GitHub topic of the ingestion (NULL = not trackable on GitHub)\nFROM gold.seed_technology\nWHERE technology_id IS NOT NULL AND technology_id <> ''",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_dim_technology_term"
+      },
+      "Drop_dim_technology_term": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.dim_technology_term",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_dim_technology_term"
+      },
+      "Build_dim_technology_term": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.dim_technology_term WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/dim_technology_term/', format = 'PARQUET')\nAS\n-- gold.dim_technology_term : every English / German posting search term per technology.\n-- term_norm is lower-cased, punctuation turned into spaces and padded with spaces,\n-- so matching is whole-word: ' rag ' does not match 'storage'.\nWITH t AS (\n  SELECT CAST(technology_id AS integer) AS technology_id, terms_en, terms_de\n  FROM gold.seed_technology\n  WHERE technology_id IS NOT NULL AND technology_id <> ''\n),\nterms AS (\n  SELECT technology_id, 'en' AS term_type, trim(x) AS term FROM t CROSS JOIN UNNEST(split(terms_en, '|')) AS u(x)\n  UNION ALL\n  SELECT technology_id, 'de', trim(x) FROM t CROSS JOIN UNNEST(split(terms_de, '|')) AS u(x)\n)\nSELECT DISTINCT\n  technology_id,\n  term_type,\n  lower(term) AS term,\n  ' ' || trim(regexp_replace(lower(term), '[^a-z0-9\u00e4\u00f6\u00fc\u00df+#]+', ' ')) || ' ' AS term_norm\nFROM terms\nWHERE term <> ''",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_dim_country"
+      },
+      "Drop_dim_country": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.dim_country",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_dim_country"
+      },
+      "Build_dim_country": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.dim_country WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/dim_country/', format = 'PARQUET')\nAS\n-- gold.dim_country : DACH countries (postings and OECD); GitHub has no country.\nSELECT\n  CAST(country_code AS varchar) AS country_code,\n  CAST(country_name AS varchar) AS country_name,\n  CAST(iso3 AS varchar)         AS iso3,\n  CAST(currency AS varchar)     AS currency\nFROM (\n  VALUES ('de', 'Germany', 'DEU', 'EUR'),\n         ('at', 'Austria', 'AUT', 'EUR'),\n         ('ch', 'Switzerland', 'CHE', 'CHF')\n) AS c (country_code, country_name, iso3, currency)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_stg_adzuna_postings"
+      },
+      "Drop_stg_adzuna_postings": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.stg_adzuna_postings",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_stg_adzuna_postings"
+      },
+      "Build_stg_adzuna_postings": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.stg_adzuna_postings WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/stg_adzuna_postings/', format = 'PARQUET')\nAS\n-- gold.stg_adzuna_postings : cleaned postings (curated zone), one row per posting.\n-- Sources: daily ingestion + the one-off 30-day backfill (deduplicated together).\n-- * de-duplicates the same job found by several queries or on several days (by id),\n--   then the same job re-posted with a new id (hash of title, company, location)\n-- * seniority from title rules (DE + EN); 'not stated' when no rule fires\n-- * pay: only advertised pay (salary_is_predicted = 0), converted to a yearly midpoint\nWITH src AS (\n  SELECT\n    adzuna_raw_job.id                          AS job_id,\n    lower(country_searched)                    AS country_code,\n    query_key,\n    adzuna_raw_job.title                       AS title,\n    adzuna_raw_job.description                 AS description,\n    adzuna_raw_job.company.display_name        AS company,\n    adzuna_raw_job.location.display_name       AS location,\n    element_at(adzuna_raw_job.location.area, 2) AS region,       -- area[1] = country, [2] = state / canton\n    adzuna_raw_job.category.tag                AS category_tag,\n    adzuna_raw_job.contract_time               AS contract_time,\n    adzuna_raw_job.salary_min                  AS salary_min,\n    adzuna_raw_job.salary_max                  AS salary_max,\n    COALESCE(adzuna_raw_job.salary_is_predicted, '1') AS salary_is_predicted,\n    CAST(from_iso8601_timestamp(adzuna_raw_job.created) AS timestamp(6)) AS created_at,\n    CAST(dt AS date)                           AS ingest_date,\n    'daily'                                    AS source\n  FROM gold.raw_adzuna_jobs\n  WHERE adzuna_raw_job.id IS NOT NULL\n  UNION ALL\n  SELECT\n    adzuna_raw_job.id                          AS job_id,\n    lower(country_searched)                    AS country_code,\n    query_key,\n    adzuna_raw_job.title                       AS title,\n    adzuna_raw_job.description                 AS description,\n    adzuna_raw_job.company.display_name        AS company,\n    adzuna_raw_job.location.display_name       AS location,\n    element_at(adzuna_raw_job.location.area, 2) AS region,       -- area[1] = country, [2] = state / canton\n    adzuna_raw_job.category.tag                AS category_tag,\n    adzuna_raw_job.contract_time               AS contract_time,\n    adzuna_raw_job.salary_min                  AS salary_min,\n    adzuna_raw_job.salary_max                  AS salary_max,\n    COALESCE(adzuna_raw_job.salary_is_predicted, '1') AS salary_is_predicted,\n    CAST(from_iso8601_timestamp(adzuna_raw_job.created) AS timestamp(6)) AS created_at,\n    CAST(created_dt AS date)                   AS ingest_date,\n    'backfill_30d'                             AS source\n  FROM gold.raw_adzuna_backfill\n  WHERE adzuna_raw_job.id IS NOT NULL\n),\nqueries AS (\n  SELECT job_id, array_join(array_sort(array_agg(DISTINCT query_key)), ',') AS query_keys,\n         MIN(ingest_date) AS first_seen_date, MAX(ingest_date) AS last_seen_date\n  FROM src GROUP BY job_id\n),\nby_id AS (\n  SELECT s.*, row_number() OVER (PARTITION BY job_id ORDER BY ingest_date DESC, query_key) AS rn\n  FROM src s\n),\none_per_id AS (\n  SELECT b.*, q.query_keys, q.first_seen_date, q.last_seen_date,\n    to_hex(md5(to_utf8(lower(COALESCE(title, '')) || '|' || lower(COALESCE(company, '')) || '|' || lower(COALESCE(location, ''))))) AS posting_hash\n  FROM by_id b JOIN queries q ON q.job_id = b.job_id\n  WHERE b.rn = 1\n),\nby_hash AS (\n  SELECT *, row_number() OVER (PARTITION BY posting_hash ORDER BY created_at, job_id) AS rn_hash\n  FROM one_per_id\n),\nclean AS (\n  SELECT\n    *,\n    COALESCE(CAST(created_at AS date), first_seen_date) AS posting_date,\n    salary_is_predicted IN ('0', 'false') AND salary_min IS NOT NULL AND salary_min > 0 AS has_advertised_pay,\n    (COALESCE(salary_min, 0) + COALESCE(salary_max, salary_min, 0)) / 2.0 AS pay_mid_raw\n  FROM by_hash\n  WHERE rn_hash = 1\n)\nSELECT\n  job_id,\n  posting_hash,\n  country_code,\n  region,\n  location,\n  company,\n  title,\n  description,\n  category_tag,\n  contract_time,\n  query_keys,\n  posting_date,\n  first_seen_date,\n  last_seen_date,\n  CASE\n    WHEN regexp_like(lower(title), '(^|[^a-z])(junior|jr|entry|graduate|absolvent|absolventin|berufseinsteiger|einsteiger|trainee|werkstudent|werkstudentin|praktikum|praktikant|praktikantin|intern|internship|ausbildung)([^a-z]|$)') THEN 'junior'\n    WHEN regexp_like(lower(title), '(^|[^a-z])(senior|sr|lead|principal|staff|head|architect|architekt|architektin|expert|experte|expertin|leiter|leiterin|teamlead)([^a-z]|$)') THEN 'senior'\n    WHEN regexp_like(lower(title), '(^|[^a-z])(mid|mid-level|intermediate|professional|regular)([^a-z]|$)') THEN 'mid'\n    ELSE 'not stated'\n  END AS seniority,\n  has_advertised_pay,\n  CASE WHEN has_advertised_pay THEN\n    CASE\n      WHEN pay_mid_raw < 200    THEN pay_mid_raw * 2080   -- hourly  -> yearly (40h x 52w)\n      WHEN pay_mid_raw < 20000  THEN pay_mid_raw * 12     -- monthly -> yearly\n      ELSE pay_mid_raw                                    -- already yearly\n    END\n  END AS pay_yearly_mid,\n  CASE WHEN country_code = 'ch' THEN 'CHF' ELSE 'EUR' END AS pay_currency,\n  CAST(current_timestamp AS timestamp(6)) AS refreshed_at\nFROM clean",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_posting_technology"
+      },
+      "Drop_posting_technology": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.posting_technology",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_posting_technology"
+      },
+      "Build_posting_technology": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.posting_technology WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/posting_technology/', format = 'PARQUET')\nAS\n-- gold.posting_technology : which technologies each posting names (title + description).\n-- matched_term is kept for the 100-posting audit. Descriptions are shortened by Adzuna,\n-- so counts are lower bounds.\nWITH p AS (\n  SELECT job_id,\n         ' ' || trim(regexp_replace(lower(COALESCE(title, '') || ' ' || COALESCE(description, '')), '[^a-z0-9\u00e4\u00f6\u00fc\u00df+#]+', ' ')) || ' ' AS txt\n  FROM gold.stg_adzuna_postings\n),\nt AS (\n  SELECT technology_id, term, term_norm\n  FROM gold.dim_technology_term\n  WHERE term_type IN ('en', 'de')\n)\nSELECT p.job_id, t.technology_id, min(t.term) AS matched_term\nFROM p CROSS JOIN t\nWHERE strpos(p.txt, t.term_norm) > 0\nGROUP BY p.job_id, t.technology_id",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_fact_github_activity_week"
+      },
+      "Drop_fact_github_activity_week": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.fact_github_activity_week",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_fact_github_activity_week"
+      },
+      "Build_fact_github_activity_week": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.fact_github_activity_week WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/fact_github_activity_week/', format = 'PARQUET')\nAS\n-- gold.fact_github_activity_week : supply side per week and GitHub area (global; GitHub has no country).\n-- github-daily-ingestion tracks the top repos for 19 canonical topics (llm, rag, mcp, ...);\n-- silver daily_repo_activity.topic and repositories.discovered_topics hold those topics.\n-- dim_technology.github_area links each AI technology to one of them, so BQ3 compares at area level.\nWITH areas AS (\n  SELECT DISTINCT github_area FROM gold.dim_technology WHERE github_area IS NOT NULL\n),\nrepo_area AS (\n  SELECT DISTINCT repository_id, lower(trim(topic)) AS github_area\n  FROM github_silver.daily_repo_activity WHERE topic IS NOT NULL\n  UNION\n  SELECT DISTINCT r.repository_id, lower(trim(x))\n  FROM github_silver.repositories r CROSS JOIN UNNEST(r.discovered_topics) AS u(x)\n),\nrepo_area_ai AS (\n  SELECT ra.* FROM repo_area ra JOIN areas a ON a.github_area = ra.github_area\n),\nrepo_day AS (       -- MAX removes rows loaded twice and rows repeated once per topic\n  SELECT activity_date, repository_id,\n         MAX(COALESCE(commit_count, 0)) AS commits,\n         MAX(stargazers_count)          AS stars\n  FROM github_silver.daily_repo_activity\n  WHERE activity_date IS NOT NULL\n  GROUP BY 1, 2\n),\nrepo_week AS (\n  SELECT CAST(date_trunc('week', activity_date) AS date) AS week_start, repository_id,\n         SUM(commits) AS commits, MAX(stars) AS stars\n  FROM repo_day GROUP BY 1, 2\n),\nrepo_week_g AS (\n  SELECT *, stars - LAG(stars) OVER (PARTITION BY repository_id ORDER BY week_start) AS stars_gained\n  FROM repo_week\n),\ncreated AS (\n  SELECT repository_id, CAST(date_trunc('week', MIN(created_at)) AS date) AS created_week\n  FROM github_silver.repositories GROUP BY 1\n),\nnew_repos AS (\n  SELECT c.created_week AS week_start, ra.github_area, COUNT(DISTINCT c.repository_id) AS new_repos\n  FROM created c JOIN repo_area_ai ra ON ra.repository_id = c.repository_id\n  GROUP BY 1, 2\n),\nactivity AS (\n  SELECT w.week_start, ra.github_area,\n         COUNT(DISTINCT w.repository_id)                                  AS tracked_repos,\n         COUNT(DISTINCT CASE WHEN w.commits > 0 THEN w.repository_id END) AS active_repos,\n         CAST(SUM(w.commits) AS bigint)                                   AS commits,\n         CAST(SUM(GREATEST(COALESCE(w.stars_gained, 0), 0)) AS bigint)    AS stars_gained\n  FROM repo_week_g w JOIN repo_area_ai ra ON ra.repository_id = w.repository_id\n  GROUP BY 1, 2\n)\nSELECT\n  COALESCE(a.week_start, n.week_start)   AS week_start,\n  COALESCE(a.github_area, n.github_area) AS github_area,\n  COALESCE(a.tracked_repos, 0)           AS tracked_repos,\n  COALESCE(a.active_repos, 0)            AS active_repos,\n  COALESCE(a.commits, 0)                 AS commits,\n  COALESCE(a.stars_gained, 0)            AS stars_gained,   -- only moves on days discovery refreshes star counts\n  COALESCE(n.new_repos, 0)               AS new_repos,      -- tracked repos by creation week (top repos only)\n  CAST(current_timestamp AS timestamp(6))   AS refreshed_at\nFROM activity a\nFULL OUTER JOIN new_repos n ON n.week_start = a.week_start AND n.github_area = a.github_area",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_fact_ai_demand_day"
+      },
+      "Drop_fact_ai_demand_day": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.fact_ai_demand_day",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_fact_ai_demand_day"
+      },
+      "Build_fact_ai_demand_day": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.fact_ai_demand_day WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/fact_ai_demand_day/', format = 'PARQUET')\nAS\n-- gold.fact_ai_demand_day : postings naming a technology, per day, country, region, seniority, technology.\nSELECT\n  p.posting_date  AS day,\n  p.country_code,\n  COALESCE(p.region, 'unknown') AS region,\n  p.seniority,\n  pt.technology_id,\n  COUNT(DISTINCT p.job_id)                                             AS postings,\n  COUNT(DISTINCT CASE WHEN p.has_advertised_pay THEN p.job_id END)     AS postings_with_pay,\n  approx_percentile(p.pay_yearly_mid, 0.25)                            AS pay_p25,\n  approx_percentile(p.pay_yearly_mid, 0.50)                            AS pay_p50,\n  approx_percentile(p.pay_yearly_mid, 0.75)                            AS pay_p75,\n  CAST(current_timestamp AS timestamp(6))                                 AS refreshed_at\nFROM gold.stg_adzuna_postings p\nJOIN gold.posting_technology pt ON pt.job_id = p.job_id\nGROUP BY 1, 2, 3, 4, 5",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Drop_fact_it_demand_day"
+      },
+      "Drop_fact_it_demand_day": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "DROP TABLE IF EXISTS gold.fact_it_demand_day",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "Build_fact_it_demand_day"
+      },
+      "Build_fact_it_demand_day": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "CREATE TABLE gold.fact_it_demand_day WITH (table_type = 'ICEBERG', is_external = false, location = 's3://dldw-s3-team-amg/gold_iceberg/fact_it_demand_day/', format = 'PARQUET')\nAS\n-- gold.fact_it_demand_day : ALL collected postings (the denominator), same grain without technology.\n-- NOTE: today this is the set of postings the ingestion queries return (Germany only,\n-- AI-heavy queries plus domain_swe), not all IT postings. See README section \"Known gaps\".\nWITH ai AS (SELECT DISTINCT job_id FROM gold.posting_technology)\nSELECT\n  p.posting_date AS day,\n  p.country_code,\n  COALESCE(p.region, 'unknown') AS region,\n  p.seniority,\n  COUNT(*)                                                              AS postings,\n  COUNT_IF(ai.job_id IS NOT NULL)                                       AS ai_postings,\n  COUNT_IF(p.has_advertised_pay)                                        AS postings_with_pay,\n  approx_percentile(p.pay_yearly_mid, 0.25)                             AS pay_p25,\n  approx_percentile(p.pay_yearly_mid, 0.50)                             AS pay_p50,\n  approx_percentile(p.pay_yearly_mid, 0.75)                             AS pay_p75,\n  CAST(current_timestamp AS timestamp(6))                                  AS refreshed_at\nFROM gold.stg_adzuna_postings p\nLEFT JOIN ai ON ai.job_id = p.job_id\nGROUP BY 1, 2, 3, 4",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "View_01_v_bq1_tech_share_weekly"
+      },
+      "View_01_v_bq1_tech_share_weekly": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- BQ1 (job seeker): share of postings naming each technology, per week and country.\n-- Share = sum of numerators / sum of denominators (never an average of shares).\nCREATE OR REPLACE VIEW gold.v_bq1_tech_share_weekly AS\nWITH a AS (\n  SELECT CAST(date_trunc('week', day) AS date) AS week_start, country_code, technology_id,\n         SUM(postings) AS tech_postings\n  FROM gold.fact_ai_demand_day GROUP BY 1, 2, 3\n),\nd AS (\n  SELECT CAST(date_trunc('week', day) AS date) AS week_start, country_code,\n         SUM(postings) AS all_postings\n  FROM gold.fact_it_demand_day GROUP BY 1, 2\n)\nSELECT\n  a.week_start,\n  a.country_code,\n  c.country_name,\n  t.technology,\n  t.tech_group,\n  a.tech_postings,\n  d.all_postings,\n  CAST(a.tech_postings AS double) / NULLIF(d.all_postings, 0) AS share_of_postings,\n  a.week_start < CAST(date_trunc('week', current_date) AS date) AS is_complete_week\nFROM a\nJOIN d ON d.week_start = a.week_start AND d.country_code = a.country_code\nJOIN gold.dim_technology t ON t.technology_id = a.technology_id\nLEFT JOIN gold.dim_country c ON c.country_code = a.country_code",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "View_02_v_bq1_growth_8w"
+      },
+      "View_02_v_bq1_growth_8w": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- BQ1 headline: which technologies gain share over the last 8 complete weeks (per country).\n-- share_slope_per_week = linear trend of the weekly share (percentage points per week when x100).\nCREATE OR REPLACE VIEW gold.v_bq1_growth_8w AS\nWITH w AS (\n  SELECT *\n  FROM gold.v_bq1_tech_share_weekly\n  WHERE is_complete_week\n    AND week_start >= date_add('week', -8, CAST(date_trunc('week', current_date) AS date))\n)\nSELECT\n  country_code,\n  country_name,\n  technology,\n  tech_group,\n  COUNT(*)                                       AS weeks_with_postings,\n  SUM(tech_postings)                             AS tech_postings_8w,\n  CAST(SUM(tech_postings) AS double) / NULLIF(SUM(all_postings), 0) AS share_8w,\n  regr_slope(share_of_postings, CAST(date_diff('week', DATE '2020-01-06', week_start) AS double)) AS share_slope_per_week,\n  min_by(share_of_postings, week_start)          AS first_week_share,\n  max_by(share_of_postings, week_start)          AS last_week_share\nFROM w\nGROUP BY 1, 2, 3, 4",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "View_03_v_bq2_seniority_pay_weekly"
+      },
+      "View_03_v_bq2_seniority_pay_weekly": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- BQ2 (job seeker): AI share by seniority, junior postings, and median advertised pay\n-- for AI vs non-AI postings, per week and country. pay_coverage must be shown next to pay.\nCREATE OR REPLACE VIEW gold.v_bq2_seniority_pay_weekly AS\nWITH ai AS (SELECT DISTINCT job_id FROM gold.posting_technology),\np AS (\n  SELECT s.*, ai.job_id IS NOT NULL AS is_ai\n  FROM gold.stg_adzuna_postings s LEFT JOIN ai ON ai.job_id = s.job_id\n)\nSELECT\n  CAST(date_trunc('week', posting_date) AS date) AS week_start,\n  country_code,\n  seniority,\n  COUNT(*)                                                         AS postings,\n  COUNT_IF(is_ai)                                                  AS ai_postings,\n  CAST(COUNT_IF(is_ai) AS double) / NULLIF(COUNT(*), 0)            AS ai_share,\n  COUNT_IF(has_advertised_pay)                                     AS postings_with_pay,\n  CAST(COUNT_IF(has_advertised_pay) AS double) / NULLIF(COUNT(*), 0) AS pay_coverage,\n  approx_percentile(CASE WHEN is_ai AND has_advertised_pay THEN pay_yearly_mid END, 0.5)     AS median_pay_ai,\n  approx_percentile(CASE WHEN NOT is_ai AND has_advertised_pay THEN pay_yearly_mid END, 0.5) AS median_pay_non_ai,\n  max(pay_currency)                                                AS pay_currency\nFROM p\nGROUP BY 1, 2, 3",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "View_04_v_bq3_activity_vs_demand"
+      },
+      "View_04_v_bq3_activity_vs_demand": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- BQ3 (educator): per GitHub area (llm, rag, mcp, ai-agents, ...), open-source activity trend\n-- next to DACH demand trend over the last 8 complete weeks, with a quadrant label.\n-- Demand for an area = postings naming any technology of that area / all collected postings.\nCREATE OR REPLACE VIEW gold.v_bq3_activity_vs_demand AS\nWITH cw AS (SELECT CAST(date_trunc('week', current_date) AS date) AS cur),\ngh AS (\n  SELECT g.github_area,\n         SUM(g.commits)      AS commits_8w,\n         SUM(g.new_repos)    AS new_repos_8w,\n         AVG(g.active_repos) AS avg_active_repos,\n         regr_slope(CAST(g.commits AS double), CAST(date_diff('week', DATE '2020-01-06', g.week_start) AS double)) AS commits_slope\n  FROM gold.fact_github_activity_week g CROSS JOIN cw\n  WHERE g.week_start >= date_add('week', -8, cw.cur) AND g.week_start < cw.cur\n  GROUP BY 1\n),\ndw AS (\n  SELECT t.github_area, CAST(date_trunc('week', p.posting_date) AS date) AS week_start,\n         COUNT(DISTINCT p.job_id) AS p\n  FROM gold.stg_adzuna_postings p\n  JOIN gold.posting_technology pt ON pt.job_id = p.job_id\n  JOIN gold.dim_technology t ON t.technology_id = pt.technology_id\n  CROSS JOIN cw\n  WHERE t.github_area IS NOT NULL\n    AND p.posting_date >= date_add('week', -8, cw.cur) AND p.posting_date < cw.cur\n  GROUP BY 1, 2\n),\niw AS (\n  SELECT CAST(date_trunc('week', f.day) AS date) AS week_start, SUM(f.postings) AS p\n  FROM gold.fact_it_demand_day f CROSS JOIN cw\n  WHERE f.day >= date_add('week', -8, cw.cur) AND f.day < cw.cur\n  GROUP BY 1\n),\ndm AS (\n  SELECT dw.github_area,\n         SUM(dw.p) AS postings_8w,\n         CAST(SUM(dw.p) AS double) / NULLIF(SUM(iw.p), 0) AS share_8w,\n         regr_slope(CAST(dw.p AS double) / iw.p, CAST(date_diff('week', DATE '2020-01-06', dw.week_start) AS double)) AS share_slope\n  FROM dw JOIN iw ON iw.week_start = dw.week_start\n  GROUP BY 1\n),\nareas AS (SELECT DISTINCT github_area FROM gold.dim_technology WHERE github_area IS NOT NULL)\nSELECT\n  a.github_area,\n  COALESCE(gh.commits_8w, 0)   AS commits_8w,\n  COALESCE(gh.new_repos_8w, 0) AS new_repos_8w,\n  gh.avg_active_repos,\n  gh.commits_slope,\n  COALESCE(dm.postings_8w, 0)  AS postings_8w,\n  dm.share_8w,\n  dm.share_slope,\n  CASE\n    WHEN gh.commits_slope > 0 AND dm.share_slope > 0 THEN 'Rising activity and rising demand'\n    WHEN gh.commits_slope > 0 AND COALESCE(dm.share_slope, 0) <= 0 THEN 'Activity without demand'\n    WHEN COALESCE(gh.commits_slope, 0) <= 0 AND dm.share_slope > 0 THEN 'Demand without activity'\n    ELSE 'Flat or falling'\n  END AS quadrant\nFROM areas a\nLEFT JOIN gh ON gh.github_area = a.github_area\nLEFT JOIN dm ON dm.github_area = a.github_area",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "View_05_v_dq_sources_daily"
+      },
+      "View_05_v_dq_sources_daily": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- RQ4 data-quality page: completeness, duplicates and freshness per source and load day.\nCREATE OR REPLACE VIEW gold.v_dq_sources_daily AS\nSELECT\n  'adzuna'                                                   AS source,\n  CAST(dt AS date)                                           AS load_date,\n  COUNT(*)                                                   AS rows_loaded,\n  COUNT(DISTINCT adzuna_raw_job.id)                          AS distinct_keys,\n  COUNT(*) - COUNT(DISTINCT adzuna_raw_job.id)               AS duplicate_rows,\n  COUNT(DISTINCT country_searched)                           AS countries,\n  COUNT_IF(adzuna_raw_job.salary_is_predicted IN ('0', 'false') AND adzuna_raw_job.salary_min > 0) AS rows_with_pay,\n  date_diff('day', CAST(dt AS date), current_date)           AS days_ago\nFROM gold.raw_adzuna_jobs\nWHERE dt >= '2025-01-01'\nGROUP BY 1, 2\nUNION ALL\nSELECT\n  'github_daily_repo_activity',\n  try_cast(dt AS date),\n  COUNT(*),\n  COUNT(DISTINCT CAST(repository_id AS varchar) || '|' || CAST(activity_date AS varchar) || '|' || COALESCE(topic, '')),\n  COUNT(*) - COUNT(DISTINCT CAST(repository_id AS varchar) || '|' || CAST(activity_date AS varchar) || '|' || COALESCE(topic, '')),\n  CAST(NULL AS bigint),\n  CAST(NULL AS bigint),\n  date_diff('day', try_cast(dt AS date), current_date)\nFROM github_silver.daily_repo_activity\nGROUP BY 1, 2",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "View_06_v_dq_classifier_sample"
+      },
+      "View_06_v_dq_classifier_sample": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- Classifier audit (proposal: precision on 100 hand-labelled postings).\n-- Export this view to CSV, label 'correct' yes/no by hand, and compute precision per term.\nCREATE OR REPLACE VIEW gold.v_dq_classifier_sample AS\nSELECT pt.job_id, t.technology, pt.matched_term, p.seniority, p.title,\n       substr(p.description, 1, 300) AS description_start\nFROM gold.posting_technology pt\nJOIN gold.stg_adzuna_postings p ON p.job_id = pt.job_id\nJOIN gold.dim_technology t ON t.technology_id = pt.technology_id\nORDER BY xxhash64(to_utf8(pt.job_id || CAST(pt.technology_id AS varchar)))\nLIMIT 100",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "Next": "View_07_v_bq3_github_trend_weekly"
+      },
+      "View_07_v_bq3_github_trend_weekly": {
+       "Type": "Task",
+       "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+       "Parameters": {
+        "QueryString": "-- BQ3 long view: weekly GitHub activity per area since 2019 (from the historical backfill).\nCREATE OR REPLACE VIEW gold.v_bq3_github_trend_weekly AS\nSELECT\n  week_start, github_area, active_repos, commits, new_repos,\n  CAST(commits AS double) / NULLIF(SUM(commits) OVER (PARTITION BY week_start), 0) AS commit_share\nFROM gold.fact_github_activity_week\nWHERE week_start < CAST(date_trunc('week', current_date) AS date)",
+        "WorkGroup": "primary",
+        "ResultConfiguration": {
+         "OutputLocation": "s3://dldw-s3-team-amg/athena-results/gold-refresh/"
+        }
+       },
+       "Retry": [
+        {
+         "ErrorEquals": [
+          "States.ALL"
+         ],
+         "IntervalSeconds": 20,
+         "MaxAttempts": 1
+        }
+       ],
+       "ResultPath": null,
+       "End": true
+      }
+     }
+    }
+   ],
+   "ResultPath": null,
+   "Catch": [
+    {
+     "ErrorEquals": [
+      "States.ALL"
+     ],
+     "ResultPath": null,
+     "Next": "GoldFailedButSilverOk"
+    }
+   ],
+   "End": true
+  },
+  "GoldFailedButSilverOk": {
+   "Type": "Succeed"
+  }
+ }
+}

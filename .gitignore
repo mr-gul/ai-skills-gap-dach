@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Secrets and local config: never commit
+.env
+.env.*
+*.pem
+credentials*
+.aws/
+lambda_env*.json
+
+# Build and data artefacts
+*.zip
+build/
+dist/
+data/
+*.parquet
+*.jsonl
+*.csv.gz
+survey_raw/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
