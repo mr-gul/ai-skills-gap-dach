@@ -1,18 +1,17 @@
 # AI skills gap in the DACH region
 
-An automated AWS data pipeline that compares the technology skills developers are **building and using** (GitHub activity, DevGPT conversations, Stack Overflow Developer Survey) with the skills employers are **hiring for** (Adzuna job postings in Germany, Austria and Switzerland). The goal is to make the gap between tech development and job-market demand visible for job seekers, schools and other stakeholders.
+An automated AWS data pipeline that compares the technology skills developers are **building and using** (GitHub activity, Stack Overflow Developer Survey) with the skills employers are **hiring for** (Adzuna job postings in Germany, Austria and Switzerland). The goal is to make the gap between tech development and job-market demand visible for job seekers, schools and other stakeholders.
 
 ## Architecture
 
 ```
 EventBridge (daily) ─▶ Lambdas ─▶ S3 raw/                (bronze)
    github_daily · adzuna_daily · adzuna_historical · adzuna_30d_backfill
-   + static DevGPT dataset, Stack Overflow survey (one-off)
+   + Stack Overflow survey (one-off)
                             │
                             ▼
       Step Functions "TechTracker-Daily-ELT"
       Glue crawlers + Athena INSERTs ─▶ github_silver     (silver)
-      Glue job devgpt-bronze-to-silver (DevGPT)
                             │  SUCCEEDED event
                             ▼
       Lambda gold-refresh (Athena CTAS) ─▶ gold            (gold)
@@ -22,7 +21,7 @@ EventBridge (daily) ─▶ Lambdas ─▶ S3 raw/                (bronze)
               Amazon QuickSight dashboard
 ```
 
-Redshift is blocked in the course account, so Glue Data Catalog + Athena act as the warehouse. The Glue database is called `github_silver` for historical reasons, but it holds the silver tables of all three sources (GitHub, Adzuna, DevGPT).
+Redshift is blocked in the course account, so Glue Data Catalog + Athena act as the warehouse. The Glue database is called `github_silver` for historical reasons, but it holds the silver tables of both sources (GitHub and Adzuna).
 
 ## Repository layout
 
@@ -34,8 +33,7 @@ Everything here is the code that runs in AWS (exported from the account) or was 
 | `ingestion/adzuna_daily/` | Lambda `adzuna-daily-ingestion`: daily Adzuna job postings for DE, AT, CH |
 | `ingestion/adzuna_historical/` | Lambda `adzuna-raw-historical-backfill`: monthly Adzuna history |
 | `ingestion/adzuna_30d_backfill/` | Lambda `adzuna-30d-backfill`: refetches ads from the last 30 days to fill lost days |
-| `silver/glue_jobs/` | Glue Python shell job `devgpt-bronze-to-silver` (DevGPT JSON to silver CSV) |
-| `silver/glue_crawlers.json` | Glue crawlers for raw GitHub, raw Adzuna and silver DevGPT |
+| `silver/glue_crawlers.json` | Glue crawlers for raw GitHub and raw Adzuna |
 | `silver/ddl/` | `SHOW CREATE TABLE/VIEW` for every table and view in `github_silver` |
 | `orchestration/` | Step Functions `TechTracker-Daily-ELT` (raw to silver) and the EventBridge schedules and rule |
 | `gold_layer/` | Gold layer: Athena SQL (dims, facts, one view per question), `gold-refresh` Lambda, deploy scripts, technology seed, QuickSight guide. See [`gold_layer/README.md`](gold_layer/README.md) |
