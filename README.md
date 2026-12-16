@@ -35,6 +35,7 @@ Everything here is the code that runs in AWS (exported from the account) or was 
 | `ingestion/adzuna_30d_backfill/` | Lambda `adzuna-30d-backfill`: refetches ads from the last 30 days to fill lost days |
 | `silver/glue_crawlers.json` | Glue crawlers for raw GitHub and raw Adzuna |
 | `silver/ddl/` | `SHOW CREATE TABLE/VIEW` for every table and view in `github_silver` |
+| `infra/` | CloudFormation template and `deploy.sh`: deploys the whole pipeline into a new AWS account (see How to run) |
 | `orchestration/` | Step Functions `TechTracker-Daily-ELT` (raw to silver) and the EventBridge schedules and rule |
 | `gold_layer/` | Gold layer: Athena SQL (dims, facts, one view per question), `gold-refresh` Lambda, deploy scripts, technology seed, QuickSight guide. See [`gold_layer/README.md`](gold_layer/README.md) |
 | `stackoverflow_survey/` | One-off load of the Stack Overflow Developer Survey 2022 to 2025 (DACH respondents) into `gold`. See [`stackoverflow_survey/README.md`](stackoverflow_survey/README.md) |
@@ -48,6 +49,44 @@ Everything here is the code that runs in AWS (exported from the account) or was 
 | `Trigger-TechTracker-ELT` | Step Function `TechTracker-Daily-ELT` (raw to silver), daily |
 | rule `gold-refresh-after-silver` | `gold-refresh` Lambda after every successful ELT run |
 | `adzuna-30d-backfill-every-3h` | `adzuna-30d-backfill`, every 3 hours until done |
+
+## How to run
+
+The whole pipeline deploys into a fresh AWS account with one script. It creates the data lake bucket, the 5 Lambdas, the Glue databases and crawlers, the `TechTracker-Daily-ELT` Step Function, the schedules, the `gold-refresh` trigger and the silver tables.
+
+**You need:**
+- AWS CLI v2 and `zip`, with credentials for the target account (AWS CloudShell works out of the box)
+- An IAM role the services can use. On AWS Academy that is `LabRole`, which the script picks by default. In an account where you can create roles, pass any role with S3, Glue, Athena, Lambda and Step Functions access as `ROLE_ARN`.
+- A [GitHub token](https://github.com/settings/tokens) (no scopes needed) and an [Adzuna API key](https://developer.adzuna.com/)
+
+**1. Deploy**
+
+```bash
+git clone https://github.com/mr-gul/ai-skills-gap-dach.git
+cd ai-skills-gap-dach
+export BUCKET=<new-globally-unique-bucket-name>
+export GITHUB_TOKEN=... ADZUNA_APP_ID=... ADZUNA_APP_KEY=...   # or leave them out and type them when asked
+bash infra/deploy.sh
+```
+
+Optional settings: `REGION` (default `us-east-1`), `STACK` (default `ai-skills-gap-dach`), `ROLE_ARN`, and `ENABLE_BACKFILL=true` to run the 30-day Adzuna catch-up every 3 hours. The schedule times are template parameters (`GitHubSchedule`, `AdzunaSchedule`, `EltSchedule`, all in UTC).
+
+**2. Fill the lake.** From then on, everything runs daily on its own. GitHub ingestion runs at 01:00 UTC, Adzuna at 05:00 UTC, and the raw-to-silver ELT at 12:00 UTC. Gold is rebuilt after each successful ELT run. To get data right away, run the commands the script prints at the end: both ingestion Lambdas, then the Step Function. The GitHub silver step loads yesterday's partition, so GitHub silver and gold fill up from the second day.
+
+**3. Optional: Stack Overflow survey (BQ5).** This is a one-off load:
+
+```bash
+DATA_BUCKET=$BUCKET bash stackoverflow_survey/load_survey.sh
+sed -i "s/dldw-s3-team-amg/$BUCKET/g" stackoverflow_survey/athena_steps.sql
+```
+
+Then run the steps in `stackoverflow_survey/athena_steps.sql` in the Athena console.
+
+**4. Dashboard.** Connect QuickSight to Athena (database `gold`) and build the sheets as described in [`gold_layer/dashboard/QUICKSIGHT_GUIDE.md`](gold_layer/dashboard/QUICKSIGHT_GUIDE.md).
+
+**Remove everything:** run `aws cloudformation delete-stack --stack-name ai-skills-gap-dach`. Then empty and delete the bucket, and drop the Glue database `gold`, which `gold-refresh` created.
+
+The scripts in `gold_layer/infra/` are the ones used to add the gold layer and the backfill to the original account, next to the existing pipeline. For a new account, use `infra/deploy.sh`.
 
 ## Business questions
 

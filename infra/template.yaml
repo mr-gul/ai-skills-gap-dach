@@ -1,0 +1,292 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  AI skills gap in the DACH region: ingestion Lambdas, Glue crawlers and databases,
+  the daily raw-to-silver Step Function, the gold-refresh Lambda and their schedules.
+  Deploy it with infra/deploy.sh: it builds the code packages, runs `aws cloudformation package`
+  (which uploads the local Code and DefinitionS3Location paths to S3) and then deploys.
+
+Parameters:
+  DataBucket:
+    Type: String
+    Description: Existing S3 bucket for raw/, silver/, gold/ and athena-results/ (deploy.sh creates it).
+  ExecutionRoleArn:
+    Type: String
+    Description: >
+      Existing IAM role used by the Lambdas, Glue crawlers, Step Function and EventBridge
+      (on AWS Academy this is LabRole). It needs S3, Glue, Athena, Lambda invoke and Step Functions access.
+  GitHubToken:
+    Type: String
+    NoEcho: true
+    Description: GitHub personal access token (read-only public access is enough).
+  AdzunaAppId:
+    Type: String
+    NoEcho: true
+  AdzunaAppKey:
+    Type: String
+    NoEcho: true
+  AdzunaCountries:
+    Type: String
+    Default: de,at,ch
+  GitHubSchedule:
+    Type: String
+    Default: cron(0 1 * * ? *)
+    Description: github-daily-ingestion (UTC).
+  AdzunaSchedule:
+    Type: String
+    Default: cron(0 5 * * ? *)
+    Description: adzuna-daily-ingestion on its own (UTC). The ELT runs it again before building silver.
+  EltSchedule:
+    Type: String
+    Default: cron(0 12 * * ? *)
+    Description: TechTracker-Daily-ELT, raw to silver (UTC). Gold is refreshed after it succeeds.
+  EnableAdzunaBackfill:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Run adzuna-30d-backfill every 3 hours to fetch ads from the last 30 days (one-off catch-up).
+
+Conditions:
+  BackfillOn: !Equals [!Ref EnableAdzunaBackfill, "true"]
+
+Resources:
+  # ------------------------------------------------------------------ Glue catalog
+  GitHubRawDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput: { Name: github_raw }
+
+  AdzunaRawDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput: { Name: adzuna_raw }
+
+  SilverDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: github_silver
+        Description: Silver tables of GitHub and Adzuna (name kept for compatibility)
+
+  GitHubRawCrawler:
+    Type: AWS::Glue::Crawler
+    Properties:
+      Name: github_raw_crawler
+      Role: !Ref ExecutionRoleArn
+      DatabaseName: !Ref GitHubRawDatabase
+      Targets:
+        S3Targets:
+          - Path: !Sub s3://${DataBucket}/raw/
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: DEPRECATE_IN_DATABASE
+      Configuration: '{"Version":1.0,"CreatePartitionIndex":true}'
+
+  AdzunaRawCrawler:
+    Type: AWS::Glue::Crawler
+    Properties:
+      Name: adzuna_raw_crawler
+      Role: !Ref ExecutionRoleArn
+      DatabaseName: !Ref AdzunaRawDatabase
+      Targets:
+        S3Targets:
+          - Path: !Sub s3://${DataBucket}/raw/adzuna/daily_jobs/
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: DEPRECATE_IN_DATABASE
+      Configuration: '{"Version":1.0,"CrawlerOutput":{"Partitions":{"AddOrUpdateBehavior":"InheritFromTable"}},"Grouping":{"TableGroupingPolicy":"CombineCompatibleSchemas"},"CreatePartitionIndex":true}'
+
+  # ------------------------------------------------------------------ Lambdas
+  GitHubDailyFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: github-daily-ingestion
+      Runtime: python3.12
+      Handler: lambda_function.lambda_handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 900
+      MemorySize: 512
+      Code: ../build/github_daily
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DataBucket
+          GITHUB_TOKEN: !Ref GitHubToken
+          MIN_STARS: "100"
+          TOP_N_PER_TOPIC: "20"
+
+  AdzunaDailyFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: adzuna-daily-ingestion
+      Runtime: python3.12
+      Handler: lambda_function.lambda_handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 1800
+      MemorySize: 128
+      Code: ../build/adzuna_daily
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DataBucket
+          ADZUNA_APP_ID: !Ref AdzunaAppId
+          ADZUNA_APP_KEY: !Ref AdzunaAppKey
+          ADZUNA_COUNTRIES: !Ref AdzunaCountries
+
+  AdzunaHistoricalFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: adzuna-raw-historical-backfill
+      Runtime: python3.12
+      Handler: lambda_function.lambda_handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 1800
+      MemorySize: 128
+      Code: ../build/adzuna_historical
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DataBucket
+          ADZUNA_APP_ID: !Ref AdzunaAppId
+          ADZUNA_APP_KEY: !Ref AdzunaAppKey
+          ADZUNA_COUNTRIES: !Ref AdzunaCountries
+          COMMIT_START_DATE: "2019-01-01"
+
+  AdzunaBackfillFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: adzuna-30d-backfill
+      Runtime: python3.12
+      Handler: adzuna_30d_backfill.lambda_handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 900
+      MemorySize: 256
+      Code: ../build/adzuna_30d_backfill
+      Environment:
+        Variables:
+          BUCKET_NAME: !Ref DataBucket
+          ADZUNA_APP_ID: !Ref AdzunaAppId
+          ADZUNA_APP_KEY: !Ref AdzunaAppKey
+          ADZUNA_COUNTRIES: !Ref AdzunaCountries
+
+  GoldRefreshFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: gold-refresh
+      Runtime: python3.12
+      Handler: gold_refresh.handler
+      Role: !Ref ExecutionRoleArn
+      Timeout: 900
+      MemorySize: 256
+      Code: ../build/gold_refresh
+      Environment:
+        Variables:
+          BUCKET: !Ref DataBucket
+          GOLD_DB: gold
+          WORKGROUP: primary
+
+  # ------------------------------------------------------------------ Raw -> silver
+  DailyEltStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    DependsOn: [GitHubDailyFunction, AdzunaDailyFunction, GitHubRawCrawler, AdzunaRawCrawler, SilverDatabase]
+    Properties:
+      StateMachineName: TechTracker-Daily-ELT
+      RoleArn: !Ref ExecutionRoleArn
+      DefinitionS3Location: ../build/TechTracker-Daily-ELT.asl.json
+
+  # ------------------------------------------------------------------ Schedules
+  GitHubDailySchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: github-daily-ingestion-schedule
+      ScheduleExpression: !Ref GitHubSchedule
+      State: ENABLED
+      Targets:
+        - Id: github-daily-ingestion
+          Arn: !GetAtt GitHubDailyFunction.Arn
+
+  GitHubDailyPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GitHubDailyFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt GitHubDailySchedule.Arn
+
+  AdzunaDailySchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: adzuna-daily-ingestion-schedule
+      ScheduleExpression: !Ref AdzunaSchedule
+      State: ENABLED
+      Targets:
+        - Id: adzuna-daily-ingestion
+          Arn: !GetAtt AdzunaDailyFunction.Arn
+
+  AdzunaDailyPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AdzunaDailyFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt AdzunaDailySchedule.Arn
+
+  AdzunaBackfillSchedule:
+    Type: AWS::Events::Rule
+    Condition: BackfillOn
+    Properties:
+      Name: adzuna-30d-backfill-every-3h
+      ScheduleExpression: rate(3 hours)
+      State: ENABLED
+      Targets:
+        - Id: adzuna-30d-backfill
+          Arn: !GetAtt AdzunaBackfillFunction.Arn
+
+  AdzunaBackfillPermission:
+    Type: AWS::Lambda::Permission
+    Condition: BackfillOn
+    Properties:
+      FunctionName: !Ref AdzunaBackfillFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt AdzunaBackfillSchedule.Arn
+
+  EltScheduleRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: Trigger-TechTracker-ELT
+      ScheduleExpression: !Ref EltSchedule
+      State: ENABLED
+      Targets:
+        - Id: techtracker-daily-elt
+          Arn: !Ref DailyEltStateMachine
+          RoleArn: !Ref ExecutionRoleArn
+
+  GoldRefreshRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: gold-refresh-after-silver
+      Description: Refresh gold layer after TechTracker-Daily-ELT succeeds
+      State: ENABLED
+      EventPattern:
+        source: [aws.states]
+        detail-type: [Step Functions Execution Status Change]
+        detail:
+          status: [SUCCEEDED]
+          stateMachineArn: [!Ref DailyEltStateMachine]
+      Targets:
+        - Id: gold-refresh
+          Arn: !GetAtt GoldRefreshFunction.Arn
+
+  GoldRefreshPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref GoldRefreshFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt GoldRefreshRule.Arn
+
+Outputs:
+  StateMachineArn:
+    Value: !Ref DailyEltStateMachine
+  GoldRefreshFunction:
+    Value: !Ref GoldRefreshFunction
