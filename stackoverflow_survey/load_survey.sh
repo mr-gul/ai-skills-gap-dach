@@ -4,7 +4,7 @@
 # Needs: curl, python3, sha256sum and the AWS CLI (already set up for you).
 set -euo pipefail
 
-BUCKET="s3://dldw-s3-team-amg"
+BUCKET="s3://${DATA_BUCKET:-dldw-s3-team-amg}"
 WORK="$HOME/so_survey_tmp"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$WORK"
